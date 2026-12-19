@@ -829,7 +829,11 @@ function baueDokument(m, personen = {}, schule = {}) {
   const block =
     ueberschrift('Unterschriften', { before: 0, sz: 26 }) +
     (s.ganztag === 'ja' ? absatz(lauf('Das Kind besucht den Ganztag: Die zuständige Betreuungskraft liest den Förderplan und unterschreibt ihn.', { i: true, sz: 17, color: F.leise }), { after: 120 }) : '') +
-    absatz(lauf('Ort, Datum:  ', { b: true, sz: 20, color: F.dunkel }) + lauf('_______________________________________', { sz: 20, color: F.mittel }), { after: 160 }) +
+    // Ort, Datum: wie eine Unterschriftslinie (Platz zum Schreiben darüber), halbe Seitenbreite
+    tabelle(aufteilen([50, 50]), [zeile([
+      zelle(absatz('', { after: 480 }) + absatz(lauf('Ort, Datum', { sz: 16, color: F.leise }), { rahmenOben: { sz: 6, space: 2, color: F.mittel } }),
+        aufteilen([50, 50])[0], { mar: [0, 240, 120, 240] }),
+      zelle(absatz(''), aufteilen([50, 50])[1])], { cantSplit: true })], { ohneRahmen: true }) +
     tabelle(ub, reihen, { ohneRahmen: true }) +
     absatz('');
   teile.push(absatz('', { after: 240 }));
