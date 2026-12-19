@@ -73,6 +73,10 @@
   .felder input { font: inherit; padding: 9px 12px; border: 1px solid var(--linie-hell); border-radius: 8px; width: 100%; max-width: 420px; }
   .felder input.falsch { border-color: var(--fehler); background: var(--akzent-hell); }
   .felder .tipp { grid-column: 2; margin-top: -6px; font-size: 13px; color: var(--text-leise); }
+  .felder .plus { grid-column: 1; justify-self: start; padding: 2px 14px; font-size: 22px; line-height: 1.3; }
+  .felder .mitknopf { display: flex; gap: 8px; align-items: center; max-width: 474px; }
+  .felder .mitknopf input { flex: 1; min-width: 0; }
+  .felder .weg { flex: none; min-width: 44px; min-height: 42px; padding: 0 10px; font-size: 22px; line-height: 1; }
   .felder .gruppe { grid-column: 1 / -1; margin-top: 10px; padding-bottom: 4px; border-bottom: 1px solid var(--linie-hell); }
   .felder .gruppe:first-child { margin-top: 0; }
   .felder .gruppe b { color: var(--dunkel); font-size: 17px; margin-right: 10px; }
@@ -179,7 +183,7 @@
 // Reine Funktionen ohne Bildschirm-Zugriff: Text prüfen, Platzhalter ersetzen, Word-Datei bauen.
 
 // Versionsnummer: nur hier ändern. baue_konverter.py übernimmt sie in den Dateinamen und die Download-Seite.
-const VERSION = '1.7';
+const VERSION = '1.8';
 const DOWNLOAD_SEITE = 'https://petervbp.github.io/forderplan-florian/';
 // Muss genau der Adresse unter connect-src in der Sicherheitsrichtlinie (Kopf der Datei) entsprechen.
 const VERSION_URL = 'https://petervbp.github.io/forderplan-florian/version.json';
@@ -263,10 +267,13 @@ function rollenFuer(m) {
   });
 }
 
-// „Klassenleitung: Frau Krause · Sozialpädagogische Fachkraft: Herr Yilmaz“ (ohne Schulleitung)
+// „Klassenleitung: Frau Krause · Sozialpädagogische Fachkraft: Herr Yilmaz“ (ohne Schulleitung),
+// danach die frei eingetragenen weiteren Personen (personen.weitere = [{ rolle, name }]), nur mit Namen
 function beteiligteText(personen) {
-  return ROLLEN.filter(r => r.key !== 'schulleitung' && (personen[r.key] || '').trim())
-    .map(r => `${r.kurz}: ${personen[r.key].trim()}`).join(' · ');
+  const feste = ROLLEN.filter(r => r.key !== 'schulleitung' && (personen[r.key] || '').trim())
+    .map(r => `${r.kurz}: ${personen[r.key].trim()}`);
+  const weitere = (personen.weitere || []).filter(x => x.name).map(x => x.rolle ? `${x.rolle}: ${x.name}` : x.name);
+  return [...feste, ...weitere].join(' · ');
 }
 
 function vereinfache(s) {
@@ -801,14 +808,16 @@ function baueDokument(m, personen = {}, schule = {}) {
 
   // --- Unterschriften ---
   // Der ganze Block steckt in EINER Tabellenzeile, die nicht umbrechen darf: Er steht immer vollständig auf einer Seite.
-  const gedruckt = rollenFuer(m).filter(r => r.relevant || (personen[r.key] || '').trim());
+  const feste = rollenFuer(m).filter(r => r.relevant || (personen[r.key] || '').trim());
+  const weitere = (personen.weitere || []).filter(x => x.rolle || x.name).map(x => ({ key: '', kurz: x.rolle, name: x.name }));
+  const gedruckt = [...feste.filter(r => r.key !== 'schulleitung'), ...weitere, ...feste.filter(r => r.key === 'schulleitung')];
   const ub = aufteilen([25, 25, 25, 25]);
   const uZelle = (r, i) => {
-    const name = (personen[r.key] || '').trim();
+    const name = r.key ? (personen[r.key] || '').trim() : r.name;
     return zelle(
       absatz('', { after: 560 }) +
       absatz(name ? lauf(name, { b: true, sz: 18, color: F.text }) : lauf(r.kurz, { sz: 16, color: F.leise }), { rahmenOben: { sz: 6, space: 2, color: F.mittel } }) +
-      (name ? absatz(lauf(r.kurz, { sz: 15, color: F.leise })) : ''),
+      (name && r.kurz ? absatz(lauf(r.kurz, { sz: 15, color: F.leise })) : ''),
       ub[i], { mar: [40, 240, 100, 240] });
   };
   const reihen = [];
@@ -958,6 +967,7 @@ const KERN = { pruefe, ersetzeAlles, ersetzeText, pruefeDatum, dateiname, baueDo
   const $ = (id) => document.getElementById(id);
   const eingabe = $('eingabe'), status = $('status'), felder = $('felder');
   let ergebnis = null, werte = {}, personen = {}, schule = {}, timer = null;
+  let weitere = [{ rolle: '', name: '' }];   // frei eingetragene weitere Personen
 
   // iPad und iPhone können eine heruntergeladene HTML-Datei nicht ausführen (die Dateien-App zeigt nur eine
   // Vorschau ohne Skripte). Dort läuft der Konverter deshalb über die Webadresse. Auch dann bleibt alles im Browser:
@@ -1072,11 +1082,40 @@ const KERN = { pruefe, ersetzeAlles, ersetzeText, pruefeDatum, dateiname, baueDo
         r.pflicht ? 'Pflichtfeld, z. B. Frau Krause' : r.grund + ' Leer lassen, wenn es niemanden gibt.',
         v => { personen[r.key] = v; }, r.pflicht ? { rolle: r.key, pflicht: '1' } : { rolle: r.key });
     }
-    gruppe('Weitere Personen', 'Nur ausfüllen, wenn sie am Förderplan beteiligt sind und unterschreiben sollen.');
-    for (const r of rollen.filter(x => !x.relevant)) {
-      feld('rolle_' + r.key, r.label, personen[r.key], '', v => { personen[r.key] = v; }, { rolle: r.key });
-    }
+    // c) Weitere Personen: frei, beliebig viele Zeilen mit Rolle und Name
+    gruppe('Weitere Personen', 'Freiwillig. Nur eintragen, wer am Förderplan beteiligt ist und unterschreiben soll.');
+    weitere.forEach((x, i) => {
+      // rechte Spalte: Namensfeld und ×-Knopf nebeneinander
+      const rechts = document.createElement('div'); rechts.className = 'mitknopf';
+      const weg = document.createElement('button');
+      weg.type = 'button'; weg.className = 'neben weg'; weg.id = 'weitere_weg_' + i; weg.textContent = '×';
+      weg.title = 'Diese Person entfernen: Rolle und Name werden gelöscht.';
+      weg.setAttribute('aria-label', `Weitere Person ${i + 1} entfernen`);
+      weg.onclick = () => {
+        weitere.splice(i, 1);
+        if (!weitere.length) weitere.push({ rolle: '', name: '' });   // eine leere Zeile bleibt immer stehen
+        baueFelder(); $('weitere_plus').focus();
+      };
+      rechts.append(freiesFeld('weitere_name_' + i, x.name, 'Name, z. B. Herr Berg', `Name der weiteren Person ${i + 1}`, v => { x.name = v; }), weg);
+      felder.append(
+        freiesFeld('weitere_rolle_' + i, x.rolle, 'Rolle, z. B. Fachlehrkraft Sport', `Rolle der weiteren Person ${i + 1}`, v => { x.rolle = v; }),
+        rechts);
+    });
+    const plus = document.createElement('button');
+    plus.type = 'button'; plus.className = 'neben plus'; plus.id = 'weitere_plus'; plus.textContent = '+';
+    plus.title = 'Weitere Person hinzufügen: Es kommt eine neue Zeile für Rolle und Name dazu.';
+    plus.setAttribute('aria-label', plus.title);
+    plus.onclick = () => { weitere.push({ rolle: '', name: '' }); baueFelder(); $('weitere_rolle_' + (weitere.length - 1)).focus(); };
+    felder.append(plus);
     pruefeFelder();
+  }
+
+  function freiesFeld(id, wert, platzhalter, beschriftung, setzen) {
+    const input = document.createElement('input');
+    input.id = id; input.type = 'text'; input.autocomplete = 'off'; input.value = wert || '';
+    input.placeholder = platzhalter; input.setAttribute('aria-label', beschriftung);
+    input.oninput = () => { setzen(input.value); pruefeFelder(); };
+    return input;
   }
 
   function pruefeFelder() {
@@ -1099,6 +1138,7 @@ const KERN = { pruefe, ersetzeAlles, ersetzeText, pruefeDatum, dateiname, baueDo
   function saubereNamen() {
     const p = {};
     for (const k of Object.keys(personen)) if ((personen[k] || '').trim()) p[k] = personen[k].trim();
+    p.weitere = weitere.map(x => ({ rolle: (x.rolle || '').trim(), name: (x.name || '').trim() })).filter(x => x.rolle || x.name);
     return p;
   }
 
@@ -1174,7 +1214,7 @@ const KERN = { pruefe, ersetzeAlles, ersetzeText, pruefeDatum, dateiname, baueDo
   };
 
   $('btnNeu').onclick = () => {
-    eingabe.value = ''; werte = {}; personen = {}; schule = {}; ergebnis = null;
+    eingabe.value = ''; werte = {}; personen = {}; schule = {}; ergebnis = null; weitere = [{ rolle: '', name: '' }];
     $('ergebnis').style.display = 'none'; $('dateiname').value = '';
     zeigeStatus(); window.scrollTo(0, 0); eingabe.focus();
   };
